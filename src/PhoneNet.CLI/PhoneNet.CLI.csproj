@@ -9,6 +9,25 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\README.txt" Link="README.txt" CopyToPublishDirectory="Always" />
+    <Content Include="..\..\FIRST-RUN-GUIDE.txt" Link="FIRST-RUN-GUIDE.txt" CopyToPublishDirectory="Always" />
+    <Content Include="platform-tools\adb.exe" Link="platform-tools\adb.exe" CopyToPublishDirectory="Always" />
+    <Content Include="platform-tools\AdbWinApi.dll" Link="platform-tools\AdbWinApi.dll" CopyToPublishDirectory="Always" />
+    <Content Include="platform-tools\AdbWinUsbApi.dll" Link="platform-tools\AdbWinUsbApi.dll" CopyToPublishDirectory="Always" />
+    <Content Include="platform-tools\NOTICE.txt" Link="platform-tools\NOTICE.txt" CopyToPublishDirectory="Always" />
+  </ItemGroup>
+
+  <Target Name="ValidateBundledPlatformTools" BeforeTargets="Publish">
+    <Error Condition="!Exists('platform-tools\adb.exe') Or !Exists('platform-tools\AdbWinApi.dll') Or !Exists('platform-tools\AdbWinUsbApi.dll') Or !Exists('platform-tools\NOTICE.txt')" Text="Bundled Android Platform-Tools are missing. Follow README.txt to download the official Windows archive and extract required files into src\PhoneNet.CLI\platform-tools before publishing." />
+  </Target>
+
+  <Target Name="CopyBundledPlatformTools" AfterTargets="Publish">
+    <MakeDir Directories="$(PublishDir)platform-tools" />
+    <Copy SourceFiles="platform-tools\adb.exe;platform-tools\AdbWinApi.dll;platform-tools\AdbWinUsbApi.dll;platform-tools\NOTICE.txt" DestinationFolder="$(PublishDir)platform-tools" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

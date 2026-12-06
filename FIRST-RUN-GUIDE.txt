@@ -1,0 +1,35 @@
+PhoneNet first-run guide
+
+1. Connect Android phone with a USB data cable. Charge-only cables do not work.
+2. Enable Developer Options if phone does not show this setting. On many phones, open Settings > About phone and tap Build number several times. Menu names vary by manufacturer.
+3. Enable USB debugging in Developer Options.
+4. Unlock phone before detection.
+5. Accept USB debugging authorization prompt on phone. Select Always allow only if this is your own computer.
+6. Check Windows recognizes phone. Select File Transfer mode if appropriate.
+7. Start PhoneNet and run Detect Android Devices.
+
+If phone is not detected:
+
+- Try another USB data cable.
+- Try another USB port.
+- Unlock phone and confirm USB debugging is enabled.
+- Select File Transfer mode if appropriate.
+- Check Windows Device Manager for connection errors.
+- A manufacturer-specific USB driver might be required. Missing ADB devices do not always mean a missing driver.
+- PhoneNet does not install or modify USB drivers and does not require administrator permissions.
+
+PhoneNet first shows this guide and offers a detection test. After a successful authorized device detection, it records only a local setup-complete marker under %LOCALAPPDATA%\PhoneNet. No personal information is collected. Device readiness checks remain available from the menu on every launch.
+
+SOCKS5 testing
+
+After setup, choose `5. Start SOCKS5 Proxy (127.0.0.1:27184)` to run the local proxy. Choose `6. Start SOCKS5 Proxy with Android reverse forwarding` to select an authorized phone, create `tcp:27184 -> tcp:27184`, and expose Android endpoint `127.0.0.1:27184`. Cleanup removes only port 27184 and preserves port 27183.
+
+Readiness states:
+
+ADB executable missing: restore platform-tools beside PhoneNet.CLI.exe.
+ADB server failed: close other ADB tools, reconnect phone, and retry.
+No device: check cable, port, phone unlock, USB debugging, File Transfer mode, Device Manager, and possible manufacturer driver.
+Unauthorized: unlock phone and accept USB debugging authorization prompt.
+Offline: reconnect phone and retry.
+Ready: phone can be used for PhoneNet ADB operations.
+Possible USB problem: check cable, port, Device Manager, and possible manufacturer driver.

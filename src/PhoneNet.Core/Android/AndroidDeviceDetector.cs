@@ -11,6 +11,7 @@ public sealed record AndroidDeviceInfo(
     string? TransportId);
 
 public sealed record AndroidDetectionResult(
+    AndroidReadinessState State,
     bool IsAdbAvailable,
     IReadOnlyList<AndroidDeviceInfo> Devices,
     string Message);
@@ -25,6 +26,8 @@ public sealed class AndroidDeviceDetector
         adb = new AdbProcessRunner(adbPath);
     }
 
+    public string AdbPath => adb.AdbPath;
+
     public async Task<bool> IsAdbAvailableAsync()
     {
         var result = await adb.RunAsync("version");
@@ -36,35 +39,48 @@ public sealed class AndroidDeviceDetector
         var adbCheck = await adb.RunAsync("version");
         if (!adbCheck.Started)
         {
-            return new AndroidDetectionResult(false, [],
-                "ADB was not found. Install Android SDK Platform Tools and add adb.exe to PATH or set PHONENET_ADB_PATH.");
+            return new(AndroidReadinessState.AdbMissing, false, [], AndroidReadinessMessages.AdbMissing);
         }
 
         if (adbCheck.ExitCode != 0)
         {
-            return new AndroidDetectionResult(false, [], "ADB is installed but could not be started.");
+            return new(AndroidReadinessState.AdbServerFailed, false, [], AndroidReadinessMessages.AdbServerFailed);
         }
 
         var server = await adb.RunAsync("start-server");
         if (!server.Started || server.ExitCode != 0)
         {
-            return new AndroidDetectionResult(true, [], "ADB server could not be started.");
+            return new(AndroidReadinessState.AdbServerFailed, true, [], AndroidReadinessMessages.AdbServerFailed);
         }
 
         var devices = await adb.RunAsync("devices", "-l");
-        if (!devices.Started)
+        if (!devices.Started || devices.TimedOut || devices.ExitCode != 0)
         {
-            return new AndroidDetectionResult(true, [], "ADB device detection could not be started.");
-        }
-
-        if (devices.TimedOut)
-        {
-            return new AndroidDetectionResult(true, [], "ADB device detection timed out.");
+            return new(AndroidReadinessState.PossibleUsbProblem, true, [], AndroidReadinessMessages.UsbProblem);
         }
 
         var parsedDevices = ParseDevices(devices.Output);
-        return new AndroidDetectionResult(true, parsedDevices,
-            parsedDevices.Count == 0 ? "No Android devices detected." : "Android device detection completed.");
+        if (parsedDevices.Count == 0)
+        {
+            return new(AndroidReadinessState.NoDevice, true, [], AndroidReadinessMessages.NoDevice);
+        }
+
+        if (parsedDevices.Any(device => device.State == "unauthorized"))
+        {
+            return new(AndroidReadinessState.Unauthorized, true, parsedDevices, AndroidReadinessMessages.Unauthorized);
+        }
+
+        if (parsedDevices.Any(device => device.State == "offline"))
+        {
+            return new(AndroidReadinessState.Offline, true, parsedDevices, AndroidReadinessMessages.Offline);
+        }
+
+        if (parsedDevices.Any(device => device.State == "device"))
+        {
+            return new(AndroidReadinessState.Ready, true, parsedDevices, AndroidReadinessMessages.Ready);
+        }
+
+        return new(AndroidReadinessState.PossibleUsbProblem, true, parsedDevices, AndroidReadinessMessages.UsbProblem);
     }
 
     private static IReadOnlyList<AndroidDeviceInfo> ParseDevices(string output)
