@@ -4,4 +4,7 @@
     <Project Path="src/PhoneNet.Core/PhoneNet.Core.csproj" />
   </Folder>
   <Project Path="PhoneNet.CLI/PhoneNet.CLI.csproj" />
+  <Folder Name="/tests/">
+    <Project Path="tests/PhoneNet.Core.Tests/PhoneNet.Core.Tests.csproj" />
+  </Folder>
 </Solution>

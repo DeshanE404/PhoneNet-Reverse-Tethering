@@ -2,6 +2,8 @@ using System.Net.Sockets;
 using PhoneNet.Core.Android;
 using PhoneNet.Core.Networking;
 
+await ShowFirstRunSetupAsync();
+
 while (true)
 {
     Console.Clear();
@@ -13,7 +15,9 @@ while (true)
     Console.WriteLine("2. Test Internet Connectivity");
     Console.WriteLine("3. Detect Android Devices");
     Console.WriteLine("4. Manage ADB Port Forwarding");
-    Console.WriteLine("5. Exit");
+    Console.WriteLine("5. Start SOCKS5 Proxy (127.0.0.1:27184)");
+    Console.WriteLine("6. Start SOCKS5 Proxy with Android reverse forwarding");
+    Console.WriteLine("7. Exit");
     Console.WriteLine();
     Console.Write("Select an option: ");
 
@@ -32,6 +36,12 @@ while (true)
             await ManagePortForwardingAsync();
             break;
         case "5":
+            await RunSocks5ProxyAsync();
+            break;
+        case "6":
+            await RunSocks5WithAndroidAsync();
+            break;
+        case "7":
             return;
         default:
             Console.WriteLine("Invalid selection.");
@@ -125,15 +135,12 @@ static async Task DetectAndroidDevicesAsync()
         return;
     }
 
+    Console.WriteLine($"Readiness state: {result.State}");
+    Console.WriteLine(result.Message);
+    Console.WriteLine();
+
     if (result.Devices.Count == 0)
     {
-        Console.WriteLine(result.Message);
-        Console.WriteLine();
-        Console.WriteLine("Please check:");
-        Console.WriteLine("- USB data cable connection.");
-        Console.WriteLine("- USB debugging is enabled.");
-        Console.WriteLine("- Android phone is unlocked.");
-        Console.WriteLine("- USB debugging authorization is granted.");
         Pause();
         return;
     }
@@ -153,7 +160,12 @@ static async Task DetectAndroidDevicesAsync()
         if (device.State == "unauthorized")
         {
             Console.WriteLine();
-            Console.WriteLine("Please unlock your Android phone and allow the USB debugging authorization request.");
+            Console.WriteLine("Unlock the phone, enable USB debugging, and accept the USB debugging authorization prompt.");
+        }
+        else if (device.State == "offline")
+        {
+            Console.WriteLine();
+            Console.WriteLine("Reconnect the USB data cable, unlock the phone, and run detection again.");
         }
         Console.WriteLine();
     }
@@ -168,7 +180,8 @@ static async Task ManagePortForwardingAsync()
     Console.WriteLine("========== ADB PORT FORWARDING ==========");
     Console.WriteLine();
 
-    var detection = await new AndroidDeviceDetector().DetectDevicesAsync();
+    var detector = new AndroidDeviceDetector();
+    var detection = await detector.DetectDevicesAsync();
     if (!detection.IsAdbAvailable)
     {
         Console.WriteLine(detection.Message);
@@ -199,7 +212,7 @@ static async Task ManagePortForwardingAsync()
 
     var selected = devices[selection - 1];
     var server = new TcpCommunicationServer();
-    var forwarder = new AdbPortForwarder();
+    var forwarder = new AdbPortForwarder(detector.AdbPath);
     try
     {
         await server.StartAsync();
@@ -230,6 +243,190 @@ static async Task ManagePortForwardingAsync()
     Console.WriteLine();
     Console.WriteLine("Forwarding removed and server stopped.");
     Pause();
+}
+
+static async Task RunSocks5ProxyAsync()
+{
+    Console.Clear();
+    Console.WriteLine("========== SOCKS5 PROXY ==========");
+    Console.WriteLine();
+
+    await using var proxy = new Socks5ProxyServer();
+    proxy.EventReported += report =>
+    {
+        Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {report.Message}");
+        if (report.Destination is not null) Console.WriteLine($"  Destination: {report.Destination}");
+        if (report.BytesFromClient != 0 || report.BytesToClient != 0)
+            Console.WriteLine($"  Bytes: client->destination {report.BytesFromClient}, destination->client {report.BytesToClient}");
+    };
+
+    try
+    {
+        await proxy.StartAsync();
+        Console.WriteLine("Listening: 127.0.0.1:27184");
+        Console.WriteLine("Future ADB reverse command: adb reverse tcp:27184 tcp:27184");
+        Console.WriteLine("Press Enter to stop the proxy.");
+        Console.ReadLine();
+    }
+    catch (SocketException exception)
+    {
+        Console.WriteLine($"SOCKS5 proxy could not start: {exception.Message}");
+        Pause();
+        return;
+    }
+
+    await proxy.StopAsync();
+    Console.WriteLine("SOCKS5 proxy stopped gracefully.");
+    Pause();
+}
+
+static async Task RunSocks5WithAndroidAsync()
+{
+    Console.Clear();
+    Console.WriteLine("========== SOCKS5 + ANDROID REVERSE FORWARDING ==========");
+    Console.WriteLine();
+
+    var detector = new AndroidDeviceDetector();
+    var detection = await detector.DetectDevicesAsync();
+    if (!detection.IsAdbAvailable)
+    {
+        Console.WriteLine(detection.Message);
+        Pause();
+        return;
+    }
+
+    var devices = detection.Devices.Where(device => device.State == "device").ToArray();
+    if (devices.Length == 0)
+    {
+        Console.WriteLine(detection.Message);
+        Console.WriteLine("No authorized Android device is available. Unlock the phone and accept USB debugging authorization.");
+        Pause();
+        return;
+    }
+
+    for (var index = 0; index < devices.Length; index++)
+    {
+        Console.WriteLine($"{index + 1}. {devices[index].SerialNumber} - {Display(devices[index].Model)}");
+    }
+    Console.Write("Select device: ");
+    if (!int.TryParse(Console.ReadLine(), out var selection) || selection < 1 || selection > devices.Length)
+    {
+        Console.WriteLine("Invalid device selection.");
+        Pause();
+        return;
+    }
+
+    var selected = devices[selection - 1];
+    var forwarder = new AdbPortForwarder(detector.AdbPath);
+    await using var proxy = new Socks5ProxyServer();
+    proxy.EventReported += report =>
+    {
+        Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {report.Message}");
+        if (report.Destination is not null) Console.WriteLine($"  Destination: {report.Destination}");
+        if (report.BytesFromClient != 0 || report.BytesToClient != 0)
+            Console.WriteLine($"  Bytes: client->destination {report.BytesFromClient}, destination->client {report.BytesToClient}");
+    };
+
+    var serverStarted = false;
+    var reverseAttempted = false;
+    try
+    {
+        Console.WriteLine($"Selected Android device: {selected.SerialNumber} - {Display(selected.Model)}");
+        await proxy.StartAsync();
+        serverStarted = true;
+        Console.WriteLine("SOCKS5 server started: 127.0.0.1:27184");
+
+        reverseAttempted = true;
+        var created = await forwarder.CreateSocks5ReverseAsync(selected.SerialNumber);
+        if (!created.Success)
+        {
+            Console.WriteLine($"SOCKS5 ADB reverse forwarding failed: {created.Message}");
+            return;
+        }
+
+        Console.WriteLine("ADB reverse forwarding created and verified: tcp:27184 -> tcp:27184");
+        Console.WriteLine("Android proxy endpoint: 127.0.0.1:27184");
+        Console.WriteLine("Existing tcp:27183 forwarding is not changed.");
+        Console.WriteLine("Press Enter to remove only tcp:27184 and stop the SOCKS5 server.");
+        Console.ReadLine();
+    }
+    catch (SocketException exception)
+    {
+        Console.WriteLine($"SOCKS5 server could not start: {exception.Message}");
+    }
+    finally
+    {
+        if (reverseAttempted)
+        {
+            var removed = await forwarder.RemoveReverseAsync(selected.SerialNumber, AdbPortForwarder.Socks5Port);
+            Console.WriteLine(removed.Success
+                ? "ADB reverse forwarding removed: tcp:27184. tcp:27183 was preserved."
+                : $"ADB reverse forwarding cleanup failed: {removed.Message}");
+        }
+
+        if (serverStarted)
+        {
+            await proxy.StopAsync();
+            Console.WriteLine("SOCKS5 server stopped gracefully.");
+        }
+    }
+
+    Pause();
+}
+
+static async Task ShowFirstRunSetupAsync()
+{
+    var marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneNet", "setup-complete");
+    if (File.Exists(marker))
+    {
+        return;
+    }
+
+    Console.Clear();
+    Console.WriteLine("========== FIRST-RUN SETUP ==========");
+    Console.WriteLine();
+    Console.WriteLine("PhoneNet needs an Android phone connected by USB.");
+    Console.WriteLine("1. Connect the phone with a USB data cable.");
+    Console.WriteLine("2. Enable Developer Options if needed.");
+    Console.WriteLine("3. Enable USB debugging.");
+    Console.WriteLine("4. Unlock the phone.");
+    Console.WriteLine("5. Accept the USB debugging authorization prompt.");
+    Console.WriteLine("6. Check that Windows recognizes the phone.");
+    Console.WriteLine("7. Run the device detection test.");
+    Console.WriteLine();
+    Console.WriteLine("If detection fails, try another data cable or USB port, select File Transfer mode, and check Windows Device Manager. A manufacturer-specific USB driver might be required. PhoneNet does not install drivers automatically.");
+
+    while (true)
+    {
+        Console.WriteLine();
+        Console.Write("Press Enter to test the phone, or C to continue without testing: ");
+        if (Console.ReadLine()?.Trim().Equals("C", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return;
+        }
+
+        var result = await new AndroidDeviceDetector().DetectDevicesAsync();
+        Console.WriteLine();
+        Console.WriteLine(result.Message);
+        if (result.State == AndroidReadinessState.Ready)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+                File.WriteAllText(marker, "setup-complete");
+            }
+            catch (IOException) { }
+            Console.WriteLine("Setup complete. These instructions will not be shown again after a successful setup.");
+            Pause();
+            return;
+        }
+
+        Console.Write("Press R to retry, or C to continue: ");
+        if (!(Console.ReadLine() ?? string.Empty).Trim().Equals("R", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+    }
 }
 
 static string GetDeviceStatus(string state) => state switch
